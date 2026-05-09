@@ -1,19 +1,19 @@
 # ddd-value-objects
 
-An opinionated [Claude Skill](https://agentskills.io/specification) for designing value objects in a Domain-Driven Design project on Quarkus. When an AI coding agent is modeling Money, EmailAddress, Address, a typed ID wrapper, or any other class with no identity and equality by value, this skill loads into context and tells it the canonical shape: **a Java record with validation in the canonical constructor**.
+An opinionated [Claude Skill](https://agentskills.io/specification) for designing value objects in a Domain-Driven Design project on Quarkus. When an AI coding agent is modeling Money, EmailAddress, Address, a typed ID wrapper, or any other class with no identity and equality by value, this skill loads into context and tells it the canonical shape: **a plain Java record with validation in the canonical constructor — no `jakarta.persistence` imports, no `@Embeddable`**.
 
 The full guidance lives in [`SKILL.md`](./SKILL.md). The short version:
 
-- **A value object is a `record`.** Records give you immutability, value-based `equals`/`hashCode`/`toString`, and a compact declaration without boilerplate. Don't write a class for a value object unless you have a measured reason.
-- **Validate in the canonical (compact) constructor.** `public Money { Objects.requireNonNull(currency); if (amount.signum() < 0) throw ...; }`. The validation runs every time, including when Hibernate hydrates the record from a row.
-- **Normalize via canonical-constructor reassignment.** `value = value.trim().toLowerCase()` inside the compact constructor. Trim, lowercase, scale-to-currency-fraction-digits — all here, not in a `*Validator`.
+- **A value object is a plain Java `record`** in `<bc>.domain`. Records give you immutability, value-based `equals`/`hashCode`/`toString`, and a compact declaration without boilerplate.
+- **No `jakarta.persistence.*` imports on the record.** No `@Embeddable`, no `@Id`, no `@Column`. Domain depends on nothing in your code (per `ddd-foundations`); the persistence layer maps the record to columns — or to its own `@Embeddable` mirror class in `<bc>.infrastructure` — via the repository implementation (per `ddd-repositories`).
+- **Validate in the canonical (compact) constructor.** `public Money { Objects.requireNonNull(currency); if (amount.signum() < 0) throw ...; }`.
+- **Normalize via canonical-constructor reassignment.** `value = value.trim().toLowerCase()` inside the compact constructor.
 - **Equals by value.** Records produce equality automatically. Don't override.
 - **Immutable.** No setters. No mutating methods. Operations like `Money.plus(other)` return a *new* `Money`.
-- **Map with `@Embeddable` + `@Embedded`.** Hibernate ORM 6 (Quarkus 3.x) supports records as `@Embeddable` natively — the "JPA needs a no-arg constructor" objection is outdated.
-- **Never `@Id` on an `@Embeddable`.** Identity makes it an entity. If it has identity, promote it to one (per `ddd-aggregates`).
+- **Never `@Id` on a value object.** Identity makes it an entity (per `ddd-aggregates`).
 - **Behavior on the value, not in a service.** `Money.plus`, `EmailAddress.domain()` — operations belong to the value's own type. A `MoneyService.add(BigDecimal, BigDecimal, String, String)` taking primitives is the smell that the value object should have been born.
 - **Typed ID wrappers are value objects too.** `record OrderId(UUID value) {}` makes argument-swap mistakes (`placeOrder(UUID, UUID)`) a compile error.
-- **Don't use Lombok `@Value` or `@Data`.** Records already do what `@Value` was designed for, without an annotation processor. `@Data` on a JPA entity is a known footgun.
+- **Don't use Lombok `@Value` or `@Data`.** Records already do what `@Value` was designed for, without an annotation processor.
 
 The named failure mode this skill prevents is **primitive obsession** — modeling money as `BigDecimal amount + String currency` two-fields, modeling email as raw `String email`, threading `(BigDecimal, String)` pairs through method signatures.
 
@@ -58,8 +58,9 @@ Agents read the `description:` field in `SKILL.md`'s YAML frontmatter to decide 
 - writing hand-rolled `equals`/`hashCode`/`toString` on a value-shaped class
 - adding a `*Validator` companion class for a value-shaped type
 - writing a mutating method (`this.amount = ...`) on a class that should be immutable
-- using Lombok `@Value` or `@Data` on an `@Embeddable` class
-- placing `@Id` on an `@Embeddable` (the type is an entity now)
+- using Lombok `@Value` or `@Data` on a value-object class
+- placing `@Id` on a value-object record (the type is an entity now — apply `ddd-aggregates`)
+- writing `import jakarta.persistence.*` (or any JPA annotation) on a value-object record in `<bc>.domain`
 
 If you want to broaden or narrow that trigger, edit the `description:` field — that's the part agents read every time.
 
@@ -72,7 +73,8 @@ This skill assumes the layering and term definitions from `ddd-foundations` and 
 - **[ddd-services](https://github.com/jeremyrdavis/ddd-services)** — application service vs domain service: how value objects flow through use cases.
 - **[ddd-repositories](https://github.com/jeremyrdavis/ddd-repositories)** — repository interfaces use typed ID wrappers (`OrderId`, `CustomerId`) at their method signatures.
 - **[ddd-domain-events](https://github.com/jeremyrdavis/ddd-domain-events)** — events are also records; the canonical-constructor validation rule applies to event payloads.
-- **[quarkus-skill-persistence](https://github.com/jeremyrdavis/quarkus-skill-persistence)** — `@Embeddable` record support in Hibernate ORM 6 / Quarkus 3.x, `@AttributeOverride` for column naming.
+- **[ddd-repositories](https://github.com/jeremyrdavis/ddd-repositories)** — the persistence-layer mapping that turns a value-object record into columns or a sibling `@Embeddable` mirror class in `<bc>.infrastructure`.
+- **[quarkus-skill-persistence](https://github.com/jeremyrdavis/quarkus-skill-persistence)** — Hibernate ORM 6 mechanics for the persistence-layer types that *do* use `@Embeddable`. Those concerns live in `<bc>.infrastructure`, not in the domain record.
 
 ## Authoring methodology
 

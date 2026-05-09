@@ -3,13 +3,15 @@ name: ddd-value-objects
 description: >
   Use when designing or modifying a value object in a Quarkus DDD project — modeling Money, EmailAddress,
   Address, typed ID wrappers (OrderId, CustomerId), or any other class with no identity and equality by value.
-  Trigger on raw BigDecimal + Currency or BigDecimal + String currency fields on an entity, raw String email,
-  *Validator companion classes, JavaBean classes with setters used as value objects, hand-written
-  equals/hashCode/toString on a value-shaped class, Lombok @Value / @Data on an @Embeddable, mutating methods
-  on a class that should be immutable, or @Id on an @Embeddable. Excludes the layering and term definitions
-  (use ddd-foundations), aggregate-root design (use ddd-aggregates), and the Quarkus mechanics of @Embeddable
-  records on Hibernate (covered in quarkus-persistence — this skill is about the *shape* of the value object,
-  not its persistence wiring).
+  Trigger on raw BigDecimal + Currency or BigDecimal + String currency fields on a domain class, raw String
+  email, *Validator companion classes, JavaBean classes with setters used as value objects, hand-written
+  equals/hashCode/toString on a value-shaped class, Lombok @Value / @Data on a value-object class, mutating
+  methods on a class that should be immutable, jakarta.persistence.* imports (including @Embeddable, @Id) on a
+  value-object record in <bc>.domain, or treating a domain record as a JPA mapping target. Excludes the
+  layering and term definitions (use ddd-foundations), aggregate-root design (use ddd-aggregates), the
+  persistence-layer mapping that turns a value object into columns or an @Embeddable mirror class (use
+  ddd-repositories), and the Quarkus mechanics of @Embeddable records on Hibernate (covered in
+  quarkus-persistence — this skill is about the *shape* of the value object, not its persistence wiring).
 ---
 
 # DDD Value Objects Skill
@@ -20,9 +22,12 @@ value, and encodes its invariants in its construction. Records are the canonical
 **Foundational principle.** A value object encodes its invariants in its constructor. If validation lives
 anywhere except the type's constructor, the type is just a container for primitives wearing a class label.
 Records are the canonical shape: immutable, value-based equality, validation in the canonical constructor,
-replacement (not mutation) via new construction. The named failure mode this skill prevents is **primitive
-obsession** — modeling a domain concept (money, email, postal address, order ID) as raw `BigDecimal` /
-`String` / `Long` fields scattered across the entity.
+replacement (not mutation) via new construction. **Value objects are plain Java records — no
+`jakarta.persistence.*` imports, no `@Embeddable`, no `@Id`.** Domain depends on nothing in your code (per
+`ddd-foundations`); the persistence layer maps value-object records to columns or to its own `@Embeddable`
+mirror class in `<bc>.infrastructure` (covered by `ddd-repositories`). The named failure mode this skill
+prevents is **primitive obsession** — modeling a domain concept (money, email, postal address, order ID) as
+raw `BigDecimal` / `String` / `Long` fields scattered across the aggregate.
 
 **Red Flags — STOP if you find yourself thinking:**
 
@@ -35,8 +40,10 @@ obsession** — modeling a domain concept (money, email, postal address, order I
   this for free.
 - About to add a `*Validator` companion class to validate a value-shaped type.
 - About to add a method that mutates the value's fields (`this.amount = this.amount.add(...)`).
-- About to put `@Data` (Lombok) on an `@Embeddable` class.
-- About to put `@Id` on an `@Embeddable` (it's an entity now — promote it to one or remove the `@Id`).
+- About to put `@Data` (Lombok) on a value-object class.
+- About to add `@Id` to a value-object record — that gives it identity, which makes it an entity.
+- About to write `import jakarta.persistence.*` (or any JPA annotation) on a value-object record in `<bc>.domain`.
+- "I'll mark this record `@Embeddable` so the persistence layer can pick it up directly — saves a mapper."
 - "JPA needs a no-arg constructor and setters, so records are awkward."
 - "BigDecimal and String are simpler — a wrapper is over-engineering."
 
@@ -49,16 +56,18 @@ If any of these surface, re-read Core Rules and Excuse / Reality before typing.
 - Designing a new value object: `Money`, `EmailAddress`, `Address`, `PhoneNumber`, `IpAddress`, `Coordinates`.
 - Designing a typed ID wrapper used as a value at API surfaces: `OrderId(UUID)`, `CustomerId(UUID)`,
   `Sku(String)`.
-- Embedding a value object into a JPA entity via `@Embeddable` + `@Embedded`.
 - Adding behavior to a value object (`Money.plus`, `Money.times`, `EmailAddress.domain`).
 - Reviewing a diff with raw primitives where a value object would cohere (`BigDecimal amount` + `String currency`),
   hand-written `equals`/`hashCode` on a value-shaped class, a `*Validator` companion for a `Money`-shaped type,
-  or mutating methods on a class that should be immutable.
+  mutating methods on a class that should be immutable, or **`jakarta.persistence.*` imports on a value-object
+  record in `<bc>.domain`** (the value object is a plain record; mapping is the persistence layer's job).
 
 **Out of scope**: layering and package placement (use `ddd-foundations`); aggregate-root design (use
-`ddd-aggregates` — it covers identity, factory methods, state machines); domain-event payload conventions (use
-`ddd-domain-events` — events are records but their *naming and dispatch* live there); the Quarkus mechanics of
-`@Embeddable` records on Hibernate (covered by `quarkus-persistence`); domain services (use `ddd-services`).
+`ddd-aggregates` — it covers identity, factory methods, state machines); the persistence-layer mapping that
+turns a value-object record into columns, or into a sibling `@Embeddable` mirror class in `<bc>.infrastructure`
+(use `ddd-repositories`); domain-event payload conventions (use `ddd-domain-events` — events are records but
+their *naming and dispatch* live there); the Quarkus mechanics of `@Embeddable` records on Hibernate (covered
+by `quarkus-persistence`); domain services (use `ddd-services`).
 
 ---
 
@@ -79,9 +88,12 @@ If any of these surface, re-read Core Rules and Excuse / Reality before typing.
 5. **Value objects are immutable.** No setters. No methods that change `this`. Operations that "modify" the
    value return a *new* value: `Money.plus(other)` returns a new `Money`, never mutates the receiver. Records
    enforce this — fields are `final`.
-6. **Map with `@Embeddable` + `@Embedded`.** Mark the record `@Embeddable`; embed it in the owning entity via
-   `@Embedded` on the field. Hibernate ORM 6 (Quarkus 3.x) supports records as `@Embeddable` natively — the
-   "JPA needs a no-arg constructor" objection is outdated.
+6. **The value-object record is a plain Java record.** No `jakarta.persistence.*` imports. No `@Embeddable`.
+   No `@Id`. Domain depends on nothing in your code (per `ddd-foundations`); the persistence layer maps the
+   value-object record to columns or to a sibling `@Embeddable` mirror class in `<bc>.infrastructure`. The
+   mapping responsibility belongs to the repository implementation (covered by `ddd-repositories`), not to the
+   record. Hibernate ORM 6 supports records as `@Embeddable` natively — that capability lives in the
+   persistence-layer mirror class, not on the domain record.
 7. **Never put `@Id` on a value object.** `@Id` introduces identity; identity makes it an entity, not a value.
    If you find yourself wanting to identify a value object across rows, you don't have a value object — you
    have an entity (use `ddd-aggregates`).
@@ -111,12 +123,10 @@ their use in two entities.
 ```java
 package com.example.shared.domain;
 
-import jakarta.persistence.Embeddable;
 import java.math.BigDecimal;
 import java.util.Currency;
 import java.util.Objects;
 
-@Embeddable
 public record Money(BigDecimal amount, Currency currency) {
 
     public Money {
@@ -152,11 +162,9 @@ public record Money(BigDecimal amount, Currency currency) {
 ```java
 package com.example.shared.domain;
 
-import jakarta.persistence.Embeddable;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
-@Embeddable
 public record EmailAddress(String value) {
 
     private static final Pattern PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
@@ -199,26 +207,57 @@ public record CustomerId(UUID value) {
 }
 ```
 
-How they're used in two entities (sketches — full aggregate-root rules in `ddd-aggregates`):
+How they're used in two domain aggregates (sketches — full aggregate-root rules in `ddd-aggregates`).
+**Plain POJOs — no JPA. Persistence happens in a separate file.**
 
 ```java
+package com.example.orders.domain;
+
+public class Order {
+    private final UUID id;
+    private long version;
+    private final CustomerId customerId;     // typed ID wrapper as a domain field
+    private Money total;                     // value object held as a plain field
+    // ... static place(...) factory, cancel() / markFulfilled() domain methods, etc.
+}
+
+package com.example.customers.domain;
+
+public class Customer {
+    private final UUID id;
+    private long version;
+    private EmailAddress email;              // value object held as a plain field
+    private String name;
+    // ... static register(...) factory, etc.
+}
+```
+
+How they're persisted (sketch — full mapping rules in `ddd-repositories`). The persistence-layer JPA entity
+in `<bc>.infrastructure` is what carries `@Embedded` (or split columns); the repository implementation
+translates between domain `Money` ↔ JPA columns.
+
+```java
+// com.example.orders.infrastructure.persistence
 @Entity
-public class Order extends PanacheEntityBase {
+@Table(name = "orders")
+public class OrderJpaEntity extends PanacheEntityBase {
     @Id public UUID id;
     @Version public Long version;
-    private CustomerId customerId;          // typed ID wrapper as a domain field
-    @Embedded private Money total;          // value object embedded
+    public UUID customerId;
+    @Embedded public MoneyJpa total;          // JPA-friendly @Embeddable mirror
     // ...
 }
 
-@Entity
-public class Customer extends PanacheEntityBase {
-    @Id public UUID id;
-    @Embedded private EmailAddress email;   // value object embedded
-    public String name;
-    // ...
+@Embeddable
+public record MoneyJpa(BigDecimal amount, String currencyCode) {
+    public Money toDomain() { return new Money(amount, Currency.getInstance(currencyCode)); }
+    public static MoneyJpa from(Money m) { return new MoneyJpa(m.amount(), m.currency().getCurrencyCode()); }
 }
 ```
+
+Or, if the persistence team prefers, the JPA entity can hold flat columns (`BigDecimal totalAmount; String
+totalCurrency;`) and the repository assembles the `Money` directly. Either is fine — it's a persistence-layer
+choice. What matters for *this* skill is: the domain `Money` record knows nothing about either approach.
 
 What this demonstrates:
 
@@ -233,8 +272,11 @@ What this demonstrates:
   belong to the value, not to a `MoneyService` taking primitives.
 - **Replacement, not mutation (Rule 5):** `Money.plus(other)` returns a new `Money`. The receiver is never
   modified.
-- **`@Embeddable` mapping (Rule 6):** `Money` and `EmailAddress` are `@Embeddable`; entities use `@Embedded`
-  fields. No `@Id` anywhere on these — they're values, not entities (Rule 7).
+- **Plain records, no JPA imports (Rule 6):** `Money`, `EmailAddress`, `OrderId`, `CustomerId` have zero
+  `jakarta.persistence` imports. The persistence-layer `OrderJpaEntity` (in `<bc>.infrastructure`) is the
+  class that carries `@Embedded` / `@Embeddable` for the `Money` mapping. Aggregates hold value objects as
+  plain fields (per `ddd-aggregates`). No `@Id` anywhere on these records — they're values, not entities
+  (Rule 7).
 - **Typed ID wrappers (Rule 9):** `OrderId(UUID)` and `CustomerId(UUID)` make argument-swap mistakes a compile
   error. The factory `OrderId.fresh()` is a convenience; not required.
 
@@ -244,14 +286,15 @@ What this demonstrates:
 
 | Don't | Why it's wrong | Fix |
 |---|---|---|
-| `public BigDecimal totalAmount; public String currency;` (two fields on the entity) | Primitive obsession. The two fields are conceptually one value (`Money`), and the type system has no way to enforce that they're consistent or that `totalAmount` is non-negative. | `@Embeddable record Money(BigDecimal amount, Currency currency)` with validation in the canonical constructor; `@Embedded private Money total;` on the entity. |
-| `public String email;` on `Customer` | Same shape. Every code path that touches `email` re-implements (or forgets) the format check, the trim, the lowercasing. | `@Embeddable record EmailAddress(String value)` with normalization + format check in the canonical constructor. |
-| JavaBean class with `public Money() {}`, setters, and hand-written `equals`/`hashCode` | Records exist for exactly this. The class form is mutable (a setter call elsewhere can break the value), and the manual equals will drift from the field set on the next `git pull`. | Convert to `@Embeddable record`. Delete the manually-written `equals`/`hashCode`/`toString`. |
+| `public BigDecimal totalAmount; public String currency;` (two fields on the aggregate) | Primitive obsession. The two fields are conceptually one value (`Money`), and the type system has no way to enforce that they're consistent or that `totalAmount` is non-negative. | Plain `record Money(BigDecimal amount, Currency currency)` in `<bc>.domain` with validation in the canonical constructor; aggregate holds `private Money total;` as a plain field. |
+| `public String email;` on `Customer` | Same shape. Every code path that touches `email` re-implements (or forgets) the format check, the trim, the lowercasing. | Plain `record EmailAddress(String value)` with normalization + format check in the canonical constructor. |
+| JavaBean class with `public Money() {}`, setters, and hand-written `equals`/`hashCode` | Records exist for exactly this. The class form is mutable (a setter call elsewhere can break the value), and the manual equals will drift from the field set on the next `git pull`. | Convert to a plain Java record. Delete the manually-written `equals`/`hashCode`/`toString`. |
+| `@Embeddable` (or any other `jakarta.persistence.*` annotation) on a value-object record in `<bc>.domain` | Domain depends on `jakarta.persistence`. The value object's design is now constrained by what Hibernate can map. | Drop the `@Embeddable` from the record. The persistence-layer JPA entity in `<bc>.infrastructure` is the one that carries `@Embeddable` / `@Embedded` (or maps to flat columns) — covered by `ddd-repositories`. |
 | `MoneyService.add(BigDecimal a, BigDecimal b, String currencyA, String currencyB)` | The method takes primitives because the value type doesn't exist. The "service" is just a container for behavior the value object should own. | Define `Money` as a record; move `add` to the record as `Money.plus(Money other)`. Delete `MoneyService`. |
 | `EmailValidator.validate(String email)` called from the application service before constructing `Customer` | Validation lives outside the type. Anyone forgetting to call the validator gets an invalid `Customer` past the boundary. | Move validation into `EmailAddress`'s canonical constructor. Caller-forgets-to-call becomes "the type cannot be constructed invalid." |
 | `public void add(Money other) { this.amount = this.amount.add(other.amount); }` (mutating method) | Value objects must be immutable. A mutating "value object" breaks the value contract — two equals-but-aliased instances become unequal after one is mutated, and consumers that cached a hashcode get a stale bucket. | Make the operation return a new value: `public Money plus(Money other) { return new Money(amount.add(other.amount), currency); }`. |
-| `@Data` (Lombok) on an `@Embeddable` class | `@Data` generates setters (defeats immutability) and an equals over every field — and on entities with an id, equals over the id breaks JPA proxy semantics. | Use a record. If you must use a class, generate only `equals`/`hashCode` (`@EqualsAndHashCode`) and **no setters**. |
-| `@Id` on an `@Embeddable` | The presence of `@Id` makes it an entity. The `@Embeddable` annotation contradicts itself. | If the type genuinely has identity, promote it to `@Entity` and apply the aggregate-root rules (`ddd-aggregates`). If it doesn't, remove the `@Id`. |
+| `@Data` (Lombok) on a value-object class | `@Data` generates setters (defeats immutability) and an equals over every field that drifts from intent. | Use a plain record. Records are immutable and generate value-based `equals`/`hashCode`/`toString` automatically; no annotation processor required. |
+| `@Id` on a value-object record (or any class meant to be a value object) | Identity makes it an entity, not a value. The two have different equality semantics and different lifecycle. | If the type genuinely has identity, it's an aggregate root — apply `ddd-aggregates`. If it doesn't, drop the `@Id` (and any other `jakarta.persistence` import). |
 | Fields typed as raw `UUID` / `Long` on method signatures (`placeOrder(UUID id, UUID customerId)`) | Two `UUID`s in a row at a call site is an argument-swap waiting to happen. Compiler can't tell `OrderId` from `CustomerId` if both are `UUID`. | Typed wrappers: `placeOrder(OrderId id, CustomerId customerId)`. The wrapper makes the swap a compile error. |
 
 ---
@@ -263,7 +306,8 @@ When you catch yourself reasoning around the rules above, look here before you t
 | Excuse | Reality |
 |---|---|
 | "`BigDecimal` and `String` are simpler — a wrapper is over-engineering. The validation can live in a service." | This is *primitive obsession*, named exactly. Validation that lives somewhere else than the type is validation that will be bypassed — every caller that forgets to invoke the validator gets a `BigDecimal totalAmount = -50` past the boundary. The wrapper is not over-engineering; it's the only way the type system can enforce what the comment says. Simplicity at the field declaration becomes complexity-by-vigilance everywhere else. |
-| "JPA needs a no-arg constructor and setters, so records are awkward / impossible." | Outdated as of Hibernate ORM 6 / Jakarta Persistence 3.1, both of which Quarkus 3.x ships. `@Embeddable record` works natively — no no-arg constructor needed, no setters needed. If you're reading this objection in a 2020-vintage Stack Overflow answer, the answer pre-dates the support. |
+| "JPA needs a no-arg constructor and setters, so records are awkward / impossible." | The domain record doesn't talk to JPA at all. The persistence-layer mirror (in `<bc>.infrastructure`) handles whatever the framework requires; on Hibernate ORM 6 / Jakarta Persistence 3.1 (Quarkus 3.x) that mirror can itself be an `@Embeddable record` — but that's a persistence-layer detail, not a constraint the domain record has to honor. |
+| "I'll just mark this domain record `@Embeddable` so the persistence layer can pick it up directly — saves a mapper class." | The "saved" mapper class is a persistence-layer concern; the cost of "saving" it is making the domain record import `jakarta.persistence`. Once that import exists, the domain depends on the framework — ORM upgrades, mapping-strategy changes, and column-naming policies cascade through the model. The mapper sketch in `ddd-repositories` is 5 lines (`from(Money)` and `toDomain()` static methods on the persistence-layer record); the domain stays clean. |
 | "Lombok `@Value` / `@Data` removes the boilerplate without converting to a record." | Records already remove the boilerplate without an annotation processor, IDE plugin, or build-tool plugin. `@Value` is the closest Lombok equivalent and is strictly worse: an annotation that has to be expanded vs a language feature that doesn't. `@Data` on a JPA entity is actively wrong (mutable + equals over the id). Just use the record. |
 | "I'll write the value as a class so I can subclass it later if requirements change." | Value objects are not subclassed. Inheritance breaks equality (a `BlackFridayMoney extends Money` is `equals` to a `Money` with the same amount but `hashCode`s might differ). If requirements change, add a *new* value object or extend the existing record's behavior with new methods — don't subclass. |
 | "Records can't have validation logic — they're just data carriers." | False. The canonical (compact) constructor runs every time the record is constructed and is the standard place for validation, normalization, and parameter reassignment (trim, lowercase, scale-to-currency). Records can also have static factories, instance methods, and computed fields. The "just data" framing is a misreading. |
@@ -292,7 +336,7 @@ When you commit a new value object, every line below should be true:
 - [ ] No hand-written `equals`, `hashCode`, or `toString` (records generate them).
 - [ ] No Lombok `@Value` or `@Data`.
 - [ ] No `@Id`. (If it has identity, it's not a value object.)
-- [ ] If embedded in an entity: `@Embeddable` on the record, `@Embedded` on the entity field.
+- [ ] No `jakarta.persistence.*` imports on the record. The persistence-layer mapping (flat columns, or a sibling `@Embeddable` mirror class in `<bc>.infrastructure`) is the repository's responsibility, not this record's.
 - [ ] If typed ID wrapper: still a record; canonical-constructor validates the underlying value is non-null.
 - [ ] Behavior (arithmetic, derivation) lives as instance methods on the record itself.
 
@@ -314,5 +358,8 @@ When you commit a new value object, every line below should be true:
 - **`ddd-aggregates`** — aggregates that own and embed value objects.
 - **`ddd-domain-events`** — events are records too; this skill's canonical-constructor rule applies to event
   payloads as well.
-- **`quarkus-persistence`** — `@Embeddable` record support, `@AttributeOverride`, and the column naming for
-  embedded fields.
+- **`ddd-repositories`** — the persistence-layer mapping that turns a value-object record into columns or
+  a sibling `@Embeddable` mirror class.
+- **`quarkus-persistence`** — Hibernate ORM 6 mechanics for the persistence-layer types that *do* use
+  `@Embeddable`: `@AttributeOverride`, column naming for embedded fields, and so on. Those concerns live in
+  `<bc>.infrastructure`, not in the domain record.
